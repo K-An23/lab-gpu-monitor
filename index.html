@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>实验室 GPU 状态</title>
+<style>
+  :root { font: 16px/1.5 "Segoe UI","Microsoft YaHei",sans-serif; color: #e7eef8; background: #10151d; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  main { width: min(1150px, calc(100% - 32px)); margin: 42px auto; }
+  h1 { font-size: clamp(1.65rem,4vw,2.3rem); margin: 0; }
+  h2, p { margin: 0; }
+  header, .toolbar, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
+  header { justify-content: space-between; margin-bottom: 18px; }
+  #progress { margin-top: 4px; color: #aab9ca; }
+  .toolbar { padding: 12px; margin-bottom: 14px; background: #192330; border: 1px solid #344155; border-radius: 10px; }
+  .toolbar input { flex: 1 1 150px; min-width: 0; }
+  input, button { font: inherit; color: inherit; border: 1px solid #52647a; border-radius: 7px; padding: 7px 11px; background: #182331; }
+  button { background: #243247; cursor: pointer; white-space: nowrap; }
+  button:hover:enabled { background: #35485e; }
+  button:disabled { opacity: .55; cursor: default; }
+  button.primary { background: #a4e8d5; border-color: #a4e8d5; color: #102923; font-weight: 650; }
+  button.primary:hover:enabled { background: #c7f7ea; }
+  button.quiet { background: transparent; }
+  button.danger { color: #ffb7b7; }
+  .muted { color: #aab9ca; }
+  .ok { color: #a4e8c2; }
+  .warning, .error { color: #ffd199; }
+  .error:empty { display: none; }
+  .recommendation { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; margin-bottom: 14px; padding: 10px 13px; background: #192330; border: 1px solid #344155; border-radius: 10px; }
+  .recommendation strong { color: #a4e8d5; white-space: nowrap; }
+  .table-wrap { overflow-x: auto; background: #192330; border: 1px solid #344155; border-radius: 10px; }
+  table { width: 100%; border-collapse: collapse; text-align: left; }
+  .overview { min-width: 670px; }
+  th,td { padding: 9px 12px; border-bottom: 1px solid #344155; vertical-align: middle; }
+  tbody:last-child tr:last-child > * { border-bottom: 0; }
+  thead th { color: #c0cddd; font-size: .875rem; white-space: nowrap; background: #212d3d; }
+  .host-address { font: 600 .95rem Consolas,monospace; white-space: nowrap; }
+  .ping, .actions, .gpu-chip { font-size: .875rem; }
+  .gpu-list { display: flex; flex-wrap: wrap; gap: 5px; }
+  .gpu-chip { position: relative; overflow: hidden; display: inline-block; min-width: 80px; padding: 2px 6px 4px; border-radius: 5px; border: 1px solid #46566b; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  .gpu-chip small { display: block; color: #aab9ca; font-size: .8rem; }
+  .gpu-chip::after { content: ""; position: absolute; bottom: 0; left: 0; height: 2px; width: var(--load); background: #78d1bc; }
+  .gpu-chip.busy::after { background: #ffd199; }
+  .detail-row td { background: #131d29; }
+  .detail-body { display: grid; gap: 8px; overflow-wrap: anywhere; }
+  .gpu-table td, .gpu-table th { border-bottom: 1px solid #344155; }
+  dialog { width: min(510px, calc(100% - 24px)); border: 1px solid #52647a; border-radius: 12px; color: inherit; background: #192330; padding: 20px; }
+  dialog::backdrop { background: #070b13bd; }
+  dialog form { display: grid; gap: 12px; }
+  dialog label input { display: block; width: 100%; margin-top: 4px; }
+  dialog .actions { margin-top: 4px; }
+  #empty { padding: 20px; }
+  @media (max-width: 560px) { main { margin-top: 20px; } th,td { padding-inline: 9px; } }
+</style>
+<main>
+  <header>
+    <div><h1>实验室 GPU 状态</h1><p id="progress" role="status"></p></div>
+    <button id="check-all" class="primary" disabled>全部检测</button>
+  </header>
+  <form id="add-host" class="toolbar">
+    <label for="ip">主机 IPv4</label>
+    <input id="ip" placeholder="例如 192.0.2.20" required autocomplete="off" spellcheck="false" maxlength="15">
+    <button>添加主机</button>
+    <p id="add-error" class="error" role="alert"></p>
+  </form>
+  <div class="recommendation">
+    <strong>使用建议</strong>
+    <p id="recommendation" role="status" class="muted"></p>
+  </div>
+  <div class="table-wrap">
+    <table class="overview" aria-label="主机总览">
+      <thead><tr><th scope="col">主机</th><th scope="col">Ping</th><th scope="col">GPU 利用率与显存</th><th scope="col">操作</th></tr></thead>
+    </table>
+    <p id="empty" class="muted">添加主机后即可检测。</p>
+  </div>
+</main>
+<dialog id="settings">
+  <form id="ssh-settings">
+    <div><h2>SSH 设置</h2><p id="settings-ip" class="muted"></p></div>
+    <label>SSH 别名<input id="alias" autocomplete="off" maxlength="64" pattern="[A-Za-z0-9][A-Za-z0-9_.\-]{0,63}" placeholder="可选"></label>
+    <label>SSH 用户名<input id="user" autocomplete="off" maxlength="64" pattern="[A-Za-z0-9_][A-Za-z0-9_.\-]{0,63}" placeholder="沿用本机配置"></label>
+    <label>SSH 端口<input id="port" autocomplete="off" maxlength="5" pattern="[1-9][0-9]{0,4}" inputmode="numeric" placeholder="沿用本机配置"></label>
+    <p id="settings-status" class="muted" role="status"></p>
+    <div class="actions">
+      <button class="primary" value="save">保存</button>
+      <button value="setup">启用免密</button>
+      <button type="button" id="close-settings" class="quiet">关闭</button>
+      <button type="button" id="remove-host" class="quiet danger">移除主机</button>
+    </div>
+  </form>
+</dialog>
+<script>
+  const storageKey = 'lab-gpu-hosts';
+  const addForm = document.querySelector('#add-host');
+  const input = document.querySelector('#ip');
+  const addError = document.querySelector('#add-error');
+  const table = document.querySelector('.overview');
+  const empty = document.querySelector('#empty');
+  const checkAll = document.querySelector('#check-all');
+  const progress = document.querySelector('#progress');
+  const recommendation = document.querySelector('#recommendation');
+  const dialog = document.querySelector('#settings');
+  const settingsForm = document.querySelector('#ssh-settings');
+  const settingsStatus = document.querySelector('#settings-status');
+  const setupButton = settingsForm.querySelector('[value="setup"]');
+  const fields = ['alias', 'user', 'port'].map(key => document.getElementById(key));
+  const entries = new Map();
+  const views = new Map();
+  const pending = new Map();
+  let aliases = {};
+  let selectedIp;
+  let checkingAll = false;
+  let setupActive = false;
+
+  const validIp = ip => typeof ip === 'string' && /^(0|[1-9]\d{0,2})(\.(0|[1-9]\d{0,2})){3}$/.test(ip) &&
+    ip.split('.').every(part => Number(part) <= 255);
+  const pingLabels = { ok: '有响应', no_reply: '无响应', unavailable: '不可用' };
+  const gpuLabels = { unavailable: 'SSH 不可用', timeout: '查询超时',
+    ssh_error: 'SSH 连接或登录失败', query_error: 'GPU 查询失败' };
+  const metric = (value, unit) => /^\d+$/.test(value) ? value + unit : '不可用';
+  const gib = value => /^\d+$/.test(value) ? (Number(value) / 1024).toFixed(1) : '—';
+  const recentFor = 5 * 60 * 1000;
+  const lowLoad = 10;
+
+  function element(tag, text, className) {
+    const node = document.createElement(tag);
+    node.textContent = text;
+    if (className) node.className = className;
+    return node;
+  }
+
+  function loadHosts() {
+    try {
+      const saved = JSON.parse(localStorage.getItem(storageKey) || '[]');
+      if (!Array.isArray(saved)) return [];
+      return saved.map(item => typeof item === 'string' ? { ip: item } : item)
+        .filter(item => validIp(item?.ip));
+    } catch {
+      return [];
+    }
+  }
+
+  function saveHosts() {
+    localStorage.setItem(storageKey, JSON.stringify([...entries.values()]));
+  }
+
+  async function request(path, entry) {
+    const response = await fetch(path, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(entry)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error);
+    return result;
+  }
+
+  function updateOverview() {
+    empty.hidden = entries.size > 0;
+    checkAll.disabled = checkingAll || !entries.size;
+    updateRecommendation();
+    if (checkingAll) return;
+    const results = [...views.values()].filter(view => view.result);
+    const success = results.filter(view => view.result.gpu?.status === 'ok').length;
+    progress.textContent = entries.size + ' 台主机' +
+      (results.length ? ' · ' + success + ' 台查询成功 · ' + (results.length - success) + ' 台查询失败' : '');
+  }
+
+  function recommendationText() {
+    if (!entries.size) return '添加主机并检测后生成建议。';
+    if (checkingAll) return '正在检测，完成后更新建议。';
+
+    const cutoff = Date.now() - recentFor;
+    const candidates = [];
+    let hasRecentResult = false;
+    for (const [ip, { result }] of views) {
+      if (!(Date.parse(result?.checkedAt) >= cutoff)) continue;
+      hasRecentResult = true;
+      if (result.gpu?.status !== 'ok') continue;
+      for (const gpu of result.gpu.gpus) {
+        if (![gpu.utilization, gpu.used, gpu.total].every(value => /^\d+$/.test(value))) continue;
+        const load = Number(gpu.utilization);
+        const free = Number(gpu.total) - Number(gpu.used);
+        if (load > 100 || free <= 0) continue;
+        candidates.push({ ip, gpu, load, free });
+      }
+    }
+
+    const idle = candidates.filter(candidate => candidate.load <= lowLoad);
+    const best = idle.length
+      ? idle.sort((a, b) => b.free - a.free || a.load - b.load)[0]
+      : candidates.sort((a, b) => a.load - b.load || b.free - a.free)[0];
+    if (!best) return hasRecentResult
+      ? '近期结果里没有可比较的 GPU 数据。'
+      : '点击「全部检测」获取近期使用建议。';
+
+    const prefix = idle.length ? '优先考虑 ' : '暂无低负载 GPU，可考虑 ';
+    return prefix + best.ip + ' 的 GPU #' + best.gpu.index +
+      ' · 利用率 ' + best.load + '% · 空闲显存 ' + gib(best.free) + ' GiB';
+  }
+
+  function updateRecommendation() {
+    const text = recommendationText();
+    if (recommendation.textContent !== text) recommendation.textContent = text;
+  }
+
+  function showDetails(view) {
+    const { result, details } = view;
+    details.replaceChildren();
+    if (!result) return;
+    const gpu = result.gpu;
+    if (!gpu) {
+      details.append(element('p', result.error, 'warning'));
+      return;
+    }
+    if (gpu.connection) details.append(element('p', 'SSH 目标 ' + gpu.connection, 'muted'));
+    if (gpu.detail) details.append(element('p', gpu.detail, 'warning'));
+    if (/Permission denied/i.test(gpu.detail || '')) {
+      details.append(element('p', '可在「设置」核对 SSH 用户名，或点击「启用免密」。', 'muted'));
+    } else if (/Host key verification failed|host identification has changed/i.test(gpu.detail || '')) {
+      details.append(element('p', '请向实验室管理员核对 SSH 主机指纹。', 'muted'));
+    }
+    if (gpu.gpus?.length) {
+      const gpuTable = element('table', '', 'gpu-table');
+      const heading = gpuTable.createTHead().insertRow();
+      for (const title of ['GPU', '型号', '利用率', '显存（已用 / 总量）']) heading.append(element('th', title));
+      const body = gpuTable.createTBody();
+      for (const item of gpu.gpus) {
+        const row = body.insertRow();
+        for (const value of [item.index, item.name, metric(item.utilization, '%'),
+          metric(item.used, ' MiB') + ' / ' + metric(item.total, ' MiB')]) row.insertCell().textContent = value;
+      }
+      details.append(gpuTable);
+    }
+    details.append(element('p', '检测时间 ' + new Date(result.checkedAt).toLocaleString('zh-CN'), 'muted'));
+  }
+
+  function renderResult(view, result) {
+    view.result = result;
+    view.ping.textContent = result ? (pingLabels[result.network] || '—') : '—';
+    view.ping.className = 'ping ' + (result?.network === 'ok' ? 'ok' : result ? 'warning' : 'muted');
+    view.gpus.replaceChildren();
+    const gpu = result?.gpu;
+    if (gpu?.gpus?.length) {
+      for (const item of gpu.gpus) {
+        const chip = element('span', '#' + item.index + ' ' + metric(item.utilization, '%'), 'gpu-chip');
+        const load = Math.min(100, Number(item.utilization) || 0);
+        chip.style.setProperty('--load', load + '%');
+        chip.classList.toggle('busy', load >= 80);
+        chip.title = item.name + ' · 显存 ' + metric(item.used, ' MiB') + ' / ' + metric(item.total, ' MiB');
+        chip.append(element('small', gib(item.used) + '/' + gib(item.total) + ' GiB'));
+        view.gpus.append(chip);
+      }
+    } else {
+      const label = gpu?.status === 'ok' ? '未返回 GPU' : gpuLabels[gpu?.status] || (result ? '检测失败' : '未检测');
+      view.gpus.append(element('span', label, result ? 'warning' : 'muted'));
+    }
+    view.toggle.disabled = !result;
+    if (!result) {
+      view.detailRow.hidden = true;
+      view.toggle.textContent = '详情';
+      view.toggle.setAttribute('aria-expanded', 'false');
+    }
+    showDetails(view);
+    updateOverview();
+  }
+
+  function addHost(entry) {
+    const ip = entry.ip;
+    entries.set(ip, entry);
+    const group = table.createTBody();
+    const header = group.insertRow();
+    const address = element('th', ip, 'host-address');
+    address.scope = 'row';
+    header.append(address);
+    const ping = header.insertCell();
+    const gpus = element('div', '', 'gpu-list');
+    header.insertCell().append(gpus);
+    const actions = element('div', '', 'actions');
+    header.insertCell().append(actions);
+    const check = element('button', '检测');
+    const toggle = element('button', '详情', 'quiet');
+    const settings = element('button', '设置', 'quiet');
+    actions.append(check, toggle, settings);
+    const detailRow = group.insertRow();
+    detailRow.hidden = true;
+    detailRow.className = 'detail-row';
+    const details = element('div', '', 'detail-body');
+    details.id = 'details-' + ip;
+    const cell = detailRow.insertCell();
+    cell.colSpan = 4;
+    cell.append(details);
+    toggle.setAttribute('aria-controls', details.id);
+    toggle.setAttribute('aria-expanded', 'false');
+    const view = { group, ping, gpus, check, toggle, detailRow, details, result: null };
+    views.set(ip, view);
+    check.onclick = () => checkHost(ip);
+    toggle.onclick = () => {
+      detailRow.hidden = !detailRow.hidden;
+      toggle.textContent = detailRow.hidden ? '详情' : '收起';
+      toggle.setAttribute('aria-expanded', String(!detailRow.hidden));
+    };
+    settings.onclick = () => openSettings(ip);
+    renderResult(view, null);
+  }
+
+  function checkHost(ip) {
+    if (pending.has(ip)) return pending.get(ip);
+    const entry = entries.get(ip);
+    const view = views.get(ip);
+    if (!entry || !view) return Promise.resolve();
+    view.check.disabled = true;
+    view.check.textContent = '检测中';
+    const task = request('/api/check', entry)
+      .catch(error => ({ error: error.message }))
+      .then(result => {
+        if (entries.get(ip) === entry) renderResult(view, result);
+      })
+      .finally(() => {
+        view.check.disabled = false;
+        view.check.textContent = '检测';
+        pending.delete(ip);
+      });
+    pending.set(ip, task);
+    return task;
+  }
+
+  checkAll.onclick = async () => {
+    const queue = [...entries.keys()];
+    const total = queue.length;
+    let completed = 0;
+    checkingAll = true;
+    updateOverview();
+    progress.textContent = '正在检测 0 / ' + total;
+    try {
+      await Promise.all(Array.from({ length: Math.min(4, total) }, async () => {
+        while (queue.length) {
+          await checkHost(queue.shift());
+          progress.textContent = '正在检测 ' + ++completed + ' / ' + total;
+        }
+      }));
+    } finally {
+      checkingAll = false;
+      updateOverview();
+    }
+  };
+
+  addForm.onsubmit = event => {
+    event.preventDefault();
+    const ip = input.value.trim();
+    addError.textContent = '';
+    if (!validIp(ip)) { addError.textContent = '请输入有效的 IPv4 地址。'; return; }
+    if (entries.has(ip)) { addError.textContent = '这台主机已在列表中。'; return; }
+    addHost({ ip });
+    saveHosts();
+    addForm.reset();
+    input.focus();
+  };
+
+  function openSettings(ip) {
+    const entry = entries.get(ip);
+    selectedIp = ip;
+    document.querySelector('#settings-ip').textContent = ip;
+    for (const field of fields) field.value = entry[field.id] || '';
+    document.querySelector('#alias').placeholder = aliases[ip] || '可选';
+    settingsStatus.textContent = setupActive ? 'SSH 配置正在运行，请查看终端。' : '';
+    dialog.showModal();
+  }
+
+  document.querySelector('#close-settings').onclick = () => dialog.close();
+
+  document.querySelector('#remove-host').onclick = () => {
+    entries.delete(selectedIp);
+    views.get(selectedIp).group.remove();
+    views.delete(selectedIp);
+    saveHosts();
+    dialog.close();
+    updateOverview();
+  };
+
+  settingsForm.onsubmit = async event => {
+    event.preventDefault();
+    const ip = selectedIp;
+    const settingUp = event.submitter?.value === 'setup';
+    const entry = { ip, ...Object.fromEntries(fields.map(field => [field.id, field.value])) };
+    if (Number(entry.port) > 65535) {
+      settingsStatus.textContent = 'SSH 端口应为 1 到 65535。';
+      return;
+    }
+    if (settingUp && !entry.user && !entry.alias && !aliases[ip]) {
+      settingsStatus.textContent = '请填写 SSH 用户名或已有别名。';
+      return;
+    }
+    entries.set(ip, entry);
+    saveHosts();
+    renderResult(views.get(ip), null);
+    if (!settingUp) { dialog.close(); return; }
+
+    setupActive = true;
+    setupButton.disabled = true;
+    settingsStatus.textContent = '正在配置。若打开终端，请在终端核对主机指纹或输入密码。';
+    try {
+      await request('/api/setup', entry);
+      await pending.get(ip);
+      if (entries.get(ip) === entry) await checkHost(ip);
+      if (dialog.open && selectedIp === ip) {
+        settingsStatus.textContent = '免密登录已就绪。';
+        dialog.close();
+      }
+    } catch (error) {
+      if (dialog.open && selectedIp === ip) settingsStatus.textContent = error.message;
+    } finally {
+      setupActive = false;
+      setupButton.disabled = false;
+    }
+  };
+
+  for (const entry of loadHosts()) addHost(entry);
+  updateOverview();
+  setInterval(updateRecommendation, 15000);
+  fetch('/api/hosts').then(response => response.json()).then(data => {
+    aliases = data.aliases;
+    if (localStorage.getItem(storageKey) !== null || entries.size) return;
+    for (const ip of Object.keys(aliases).filter(validIp)) addHost({ ip });
+    if (entries.size) saveHosts();
+  }).catch(() => {});
+</script>
+</html>

@@ -1,0 +1,4 @@
+ssh-aliases.json
+.env
+*.log
+node_modules/
