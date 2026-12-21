@@ -83,8 +83,9 @@ async function setupSsh(response, ip, settings) {
   if (setupRunning) return json(response, 409, { error: '另一个 SSH 配置窗口正在运行。请完成或关闭它后再试。' });
   setupRunning = true;
   try {
+    let remoteWindows = false;
     try {
-      await run('ssh', [...batch, ...args, 'true'], { timeout: 8000, windowsHide: true });
+      await run('ssh', ['-v', ...batch, ...args, 'exit 0'], { timeout: 8000, windowsHide: true });
       return json(response, 200, { ready: true });
     } catch (error) {
       if (error.code === 'ENOENT') return json(response, 503, { error: '本机找不到 OpenSSH 客户端。' });
@@ -94,6 +95,7 @@ async function setupSsh(response, ip, settings) {
       if (/connection refused|timed out|no route to host|could not resolve hostname/i.test(error.stderr || '') || error.killed) {
         return json(response, 503, { error: '无法连接 SSH，请检查实验室网络、端口和别名。' });
       }
+      remoteWindows = /remote software version OpenSSH_for_Windows/i.test(error.stderr || '');
     }
 
     const command = Buffer.from(setupScript, 'utf16le').toString('base64');
@@ -109,6 +111,7 @@ async function setupSsh(response, ip, settings) {
           ...process.env,
           LAB_GPU_SETUP_ARGS: JSON.stringify(args),
           LAB_GPU_SETUP_LABEL: connection,
+          LAB_GPU_SETUP_WINDOWS: remoteWindows ? '1' : '0',
           LAB_GPU_SETUP_SCRIPT: command
         }
       });
