@@ -8,7 +8,8 @@
   * { box-sizing: border-box; }
   body { margin: 0; }
   main { width: min(1150px, calc(100% - 32px)); margin: 42px auto; }
-  h1 { font-size: clamp(1.65rem,4vw,2.3rem); margin: 0; }
+  h1 { font-size: clamp(1.65rem,4vw,2.3rem); margin: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ver-badge { font: 600 .8rem/1.4 Consolas,monospace; padding: 2px 9px; border-radius: 999px; background: #1c2e38; border: 1px solid #3a635b; color: #a4e8d5; }
   h2, p { margin: 0; }
   header, .toolbar, .actions { display: flex; align-items: center; flex-wrap: wrap; gap: .6rem; }
   header { justify-content: space-between; margin-bottom: 18px; }
@@ -55,7 +56,7 @@
 </style>
 <main>
   <header>
-    <div><h1>实验室 GPU 状态</h1><p id="progress" role="status"></p></div>
+    <div><h1>实验室 GPU 状态 <span class="ver-badge">v1.0.1</span></h1><p id="progress" role="status"></p></div>
     <button id="check-all" class="primary" disabled>全部检测</button>
   </header>
   <form id="add-host" class="toolbar">
