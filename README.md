@@ -59,3 +59,14 @@ node server.mjs
 ## 许可证
 
 [PolyForm Noncommercial License 1.0.0](LICENSE)。
+
+## Agent CLI
+
+在项目根目录使用 Node.js 22.13+。默认连接本机 8765，LAB_GPU_PORT 可覆盖。status 查询后端，hosts 显示已配置别名。check 对已授权的实验室主机执行现有只读监测，不会配置 SSH。
+
+```text
+node agent-cli.cjs --help
+node agent-cli.cjs status
+```
+
+可用命令为 `status | hosts | check IPv4 [ALIAS]`。成功输出 JSON，帮助输出文本。退出码 0 表示成功，1 表示运行失败，2 表示参数错误。
